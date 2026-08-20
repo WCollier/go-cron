@@ -1131,7 +1131,7 @@ func (c *Cron) postDispatchScheduled(e *Entry, now time.Time) {
 				"schedule-exhausted", "entry", e.ID, "skipped", skipped.In(loc))
 		}
 	}
-	c.hooks.callOnSchedule(e.ID, e.Job, e.Next)
+	c.hooks.callOnSchedule(e.ID, e.Job, e.Name, e.Next)
 	c.entries.Update(e)
 	c.logger.Info("run", "now", now, "entry", e.ID, "next", e.Next)
 }
@@ -1162,7 +1162,7 @@ func (c *Cron) processDueEntries(now time.Time) {
 		// Skip paused entries: reschedule without executing.
 		if e.Paused {
 			e.Next = e.Schedule.Next(now)
-			c.hooks.callOnSchedule(e.ID, e.Job, e.Next)
+			c.hooks.callOnSchedule(e.ID, e.Job, e.Name, e.Next)
 			c.entries.Update(e)
 			c.logger.Info("skipped-paused", "now", now, "entry", e.ID, "next", e.Next)
 			continue
@@ -1174,7 +1174,7 @@ func (c *Cron) processDueEntries(now time.Time) {
 		if len(c.parentToChildren[e.ID]) > 0 {
 			c.startWorkflowExecution(e, scheduledTime)
 		} else {
-			c.startJob(e.entryCtx, e.running, e.ID, e.Job, e.WrappedJob, scheduledTime)
+			c.startJob(e.entryCtx, e.running, e.ID, e.Job, e.WrappedJob, e.Name, scheduledTime)
 		}
 		e.Prev = e.Next
 		c.postDispatchScheduled(e, now)
@@ -1190,7 +1190,7 @@ func (c *Cron) run() {
 		// Check for missed executions before scheduling next run
 		c.processMissedRuns(entry, now)
 		c.scheduleEntryNext(entry, now)
-		c.hooks.callOnSchedule(entry.ID, entry.Job, entry.Next)
+		c.hooks.callOnSchedule(entry.ID, entry.Job, entry.Name, entry.Next)
 		c.logger.Info("schedule", "now", now, "entry", entry.ID, "next", entry.Next)
 	}
 	heap.Init(&c.entries)
@@ -1235,7 +1235,7 @@ func (c *Cron) run() {
 				c.entries.Update(newEntry)
 				req.reply <- scheduleJobResponse{entryID: newEntryID}
 				// Note: nameIndex and entryCount already updated by scheduleJob
-				c.hooks.callOnSchedule(newEntry.ID, newEntry.Job, newEntry.Next)
+				c.hooks.callOnSchedule(newEntry.ID, newEntry.Job, newEntry.Name, newEntry.Next)
 				c.logger.Info("added", "now", now, "entry", newEntry.ID, "next", newEntry.Next)
 
 			case replyChan := <-c.snapshot:
@@ -1356,11 +1356,11 @@ func (c *Cron) run() {
 // per-entry context, allowing the job to receive cancellation signals when the entry
 // is removed, its job is replaced, or Stop() is called (which cancels baseCtx,
 // cascading to all entry contexts).
-func (c *Cron) startJob(entryCtx context.Context, entryRunning *jobTracker, entryID EntryID, originalJob, wrappedJob Job, scheduledTime time.Time) {
-	c.startJobWithExecution(entryCtx, entryRunning, entryID, originalJob, wrappedJob, scheduledTime, "")
+func (c *Cron) startJob(entryCtx context.Context, entryRunning *jobTracker, entryID EntryID, originalJob, wrappedJob Job, entryName string, scheduledTime time.Time) {
+	c.startJobWithExecution(entryCtx, entryRunning, entryID, originalJob, wrappedJob, entryName, scheduledTime, "")
 }
 
-func (c *Cron) startJobWithExecution(entryCtx context.Context, entryRunning *jobTracker, entryID EntryID, originalJob, wrappedJob Job, scheduledTime time.Time, executionID string) {
+func (c *Cron) startJobWithExecution(entryCtx context.Context, entryRunning *jobTracker, entryID EntryID, originalJob, wrappedJob Job, entryName string, scheduledTime time.Time, executionID string) {
 	c.jobWaiter.Add(1)
 	entryRunning.start()
 
@@ -1373,7 +1373,7 @@ func (c *Cron) startJobWithExecution(entryCtx context.Context, entryRunning *job
 		defer c.jobWaiter.Done()
 		defer entryRunning.finish()
 
-		c.hooks.callOnJobStart(entryID, originalJob, scheduledTime)
+		c.hooks.callOnJobStart(entryID, originalJob, entryName, scheduledTime)
 
 		start := c.clock.Now()
 		var recovered any
@@ -1385,7 +1385,7 @@ func (c *Cron) startJobWithExecution(entryCtx context.Context, entryRunning *job
 		}()
 		duration := c.clock.Now().Sub(start)
 
-		c.hooks.callOnJobComplete(entryID, originalJob, duration, recovered)
+		c.hooks.callOnJobComplete(entryID, originalJob, entryName, duration, recovered)
 
 		// Send completion event for workflow orchestration.
 		// Use select with entryCtx to avoid blocking if the run loop
@@ -1492,7 +1492,7 @@ func (c *Cron) triggerWorkflowChild(exec *WorkflowExecution, childID EntryID) {
 	}
 
 	now := c.now()
-	c.startJobWithExecution(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, now, exec.ID)
+	c.startJobWithExecution(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, entry.Name, now, exec.ID)
 	entry.Prev = now
 }
 
@@ -1525,7 +1525,7 @@ func (c *Cron) startWorkflowExecution(entry *Entry, scheduledTime time.Time) {
 	}
 
 	c.activeExecutions[execID] = exec
-	c.startJobWithExecution(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, scheduledTime, execID)
+	c.startJobWithExecution(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, entry.Name, scheduledTime, execID)
 }
 
 // collectWorkflowParticipants returns all entry IDs reachable from rootID via parentToChildren (BFS).
@@ -1584,7 +1584,7 @@ func (c *Cron) updateSchedule(req *updateScheduleRequest) error {
 	if c.running {
 		c.scheduleEntryNext(entry, c.now())
 		c.entries.Update(entry)
-		c.hooks.callOnSchedule(entry.ID, entry.Job, entry.Next)
+		c.hooks.callOnSchedule(entry.ID, entry.Job, entry.Name, entry.Next)
 	}
 	return nil
 }
@@ -1825,7 +1825,7 @@ func (c *Cron) triggerEntry(id EntryID) error {
 	if len(c.parentToChildren[entry.ID]) > 0 {
 		c.startWorkflowExecution(entry, now)
 	} else {
-		c.startJob(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, now)
+		c.startJob(entry.entryCtx, entry.running, entry.ID, entry.Job, entry.WrappedJob, entry.Name, now)
 	}
 	entry.Prev = now
 	c.postDispatchTriggered(entry, now)

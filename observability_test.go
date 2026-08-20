@@ -355,6 +355,67 @@ func TestGetJobName(t *testing.T) {
 	}
 }
 
+func TestObservabilityHooks_WithNameBridge(t *testing.T) {
+	var capturedStartName, capturedCompleteName, capturedScheduleName string
+	var mu sync.Mutex
+
+	hooks := ObservabilityHooks{
+		OnJobStart: func(entryID EntryID, name string, scheduledTime time.Time) {
+			mu.Lock()
+			capturedStartName = name
+			mu.Unlock()
+		},
+		OnJobComplete: func(entryID EntryID, name string, duration time.Duration, recovered any) {
+			mu.Lock()
+			capturedCompleteName = name
+			mu.Unlock()
+		},
+		OnSchedule: func(entryID EntryID, name string, nextRun time.Time) {
+			mu.Lock()
+			capturedScheduleName = name
+			mu.Unlock()
+		},
+	}
+
+	clock := NewFakeClock(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	c := New(
+		WithClock(clock),
+		WithObservability(hooks),
+	)
+
+	jobDone := make(chan struct{})
+	c.AddFunc("@every 1h", func() {
+		close(jobDone)
+	}, WithName("my-func-job"))
+
+	c.Start()
+	defer c.Stop()
+
+	time.Sleep(50 * time.Millisecond)
+	clock.Advance(time.Hour)
+
+	select {
+	case <-jobDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not run")
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if capturedStartName != "my-func-job" {
+		t.Errorf("OnJobStart name: expected 'my-func-job', got '%s'", capturedStartName)
+	}
+	if capturedCompleteName != "my-func-job" {
+		t.Errorf("OnJobComplete name: expected 'my-func-job', got '%s'", capturedCompleteName)
+	}
+	if capturedScheduleName != "my-func-job" {
+		t.Errorf("OnSchedule name: expected 'my-func-job', got '%s'", capturedScheduleName)
+	}
+}
+
 func BenchmarkObservabilityHooks_Overhead(b *testing.B) {
 	// Benchmark the overhead of observability hooks
 	hooks := ObservabilityHooks{
@@ -376,9 +437,9 @@ func BenchmarkObservabilityHooks_Overhead(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		h.callOnJobStart(EntryID(i), FuncJob(func() {}), time.Now())
-		h.callOnJobComplete(EntryID(i), FuncJob(func() {}), time.Second, nil)
-		h.callOnSchedule(EntryID(i), FuncJob(func() {}), time.Now())
+		h.callOnJobStart(EntryID(i), FuncJob(func() {}), "", time.Now())
+		h.callOnJobComplete(EntryID(i), FuncJob(func() {}), "", time.Second, nil)
+		h.callOnSchedule(EntryID(i), FuncJob(func() {}), "", time.Now())
 	}
 }
 
@@ -388,8 +449,8 @@ func BenchmarkObservabilityHooks_NilOverhead(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		h.callOnJobStart(EntryID(i), FuncJob(func() {}), time.Now())
-		h.callOnJobComplete(EntryID(i), FuncJob(func() {}), time.Second, nil)
-		h.callOnSchedule(EntryID(i), FuncJob(func() {}), time.Now())
+		h.callOnJobStart(EntryID(i), FuncJob(func() {}), "", time.Now())
+		h.callOnJobComplete(EntryID(i), FuncJob(func() {}), "", time.Second, nil)
+		h.callOnSchedule(EntryID(i), FuncJob(func() {}), "", time.Now())
 	}
 }

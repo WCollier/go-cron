@@ -81,27 +81,42 @@ func getJobName(j Job) string {
 
 // callOnJobStart safely calls the OnJobStart hook if configured.
 // The hook is called asynchronously to prevent blocking job execution.
-func (h *ObservabilityHooks) callOnJobStart(entryID EntryID, job Job, scheduledTime time.Time) {
+// entryName is the Entry.Name set via WithName; if empty, falls back to
+// the NamedJob interface on the job for backward compatibility.
+func (h *ObservabilityHooks) callOnJobStart(entryID EntryID, job Job, entryName string, scheduledTime time.Time) {
 	if h != nil && h.OnJobStart != nil {
-		name := getJobName(job)
+		name := entryName
+		if name == "" {
+			name = getJobName(job)
+		}
 		go h.OnJobStart(entryID, name, scheduledTime)
 	}
 }
 
 // callOnJobComplete safely calls the OnJobComplete hook if configured.
 // The hook is called asynchronously to prevent blocking.
-func (h *ObservabilityHooks) callOnJobComplete(entryID EntryID, job Job, duration time.Duration, recovered any) {
+// entryName is the Entry.Name set via WithName; if empty, falls back to
+// the NamedJob interface on the job for backward compatibility.
+func (h *ObservabilityHooks) callOnJobComplete(entryID EntryID, job Job, entryName string, duration time.Duration, recovered any) {
 	if h != nil && h.OnJobComplete != nil {
-		name := getJobName(job)
+		name := entryName
+		if name == "" {
+			name = getJobName(job)
+		}
 		go h.OnJobComplete(entryID, name, duration, recovered)
 	}
 }
 
 // callOnSchedule safely calls the OnSchedule hook if configured.
 // The hook is called asynchronously to prevent blocking the scheduler.
-func (h *ObservabilityHooks) callOnSchedule(entryID EntryID, job Job, nextRun time.Time) {
+// entryName is the Entry.Name set via WithName; if empty, falls back to
+// the NamedJob interface on the job for backward compatibility.
+func (h *ObservabilityHooks) callOnSchedule(entryID EntryID, job Job, entryName string, nextRun time.Time) {
 	if h != nil && h.OnSchedule != nil {
-		name := getJobName(job)
+		name := entryName
+		if name == "" {
+			name = getJobName(job)
+		}
 		go h.OnSchedule(entryID, name, nextRun)
 	}
 }
